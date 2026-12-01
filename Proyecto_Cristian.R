@@ -36,135 +36,109 @@ saveRDS(Enemdu_2025, file = "datos/originales/Enemdu_2025.rds")
 # Guárdalo optimizado en formato RDS dentro de la carpeta de datos
 saveRDS(BASE_DE_MUERTES, file = "datos/originales/BASE_DE_MUERTES.rds")
 
+#
+#
+#
 
-## 
+# ==============================================================================
+# 1. LIMPIEZA DE ENTORNO Y ARCHIVOS SOBRANTES (2016-2020 Y PANEL VIEJO)
+# ==============================================================================
+archivos_sobrantes <- c(
+  "datos/originales/Enemdu_2016.rds",
+  "datos/originales/Enemdu_2017.rds",
+  "datos/originales/Enemdu_2018.rds",
+  "datos/originales/Enemdu_2019.rds",
+  "datos/originales/Enemdu_2020.rds",
+  "datos/Datos_procesados/panel_prov_anio_2020_2025.rds"
+)
 
-install.packages(c("tidyverse", "haven", "plm"))
-
-library(tidyverse)
-library(haven)
-library(plm)
-
-# Revisar nombres clave en ENEMDU (probamos un par de años)
-names(Enemdu_2016) %>% grep("prov|ciudad|p02|informal|fexp|condact|secemp", ., value = TRUE, ignore.case = TRUE)
-names(Enemdu_2025) %>% grep("prov|ciudad|p02|informal|fexp|condact|secemp", ., value = TRUE, ignore.case = TRUE)
-
-# Revisar columnas de BASE_DE_MUERTES
-names(BASE_DE_MUERTES)
-
-# Ver valores y etiquetas de informalidad / sector en 2016 y 2025
-count(Enemdu_2016, Informal)
-count(Enemdu_2016, Secemp)
-count(Enemdu_2025, secemp)
-
-# Buscar si en 2025 hay alguna variable parecida a informalidad o condición de actividad
-grep("inf|cond|act|empleo|ocup", names(Enemdu_2025), value = TRUE, ignore.case = TRUE)
-
-# Ver ejemplo de fecha_infraccion, codigo_provincia y sexo en BASE_DE_MUERTES
-head(BASE_DE_MUERTES$fecha_infraccion, 10)
-count(BASE_DE_MUERTES, codigo_provincia)
-count(BASE_DE_MUERTES, sexo)
-
-## RUTA PARA LA BASE DE DATOS PROCESADOS
-saveRDS(base_panel, "datos/Datos_procesados/base_panel_prov_anio.rds")
-
-
-##
-##
-
-procesar_enemdu <- function(df, anio_num) {
-  names(df) <- tolower(names(df))
-  
-  # Detectar columna de provincia según el año
-  candidatas_prov <- c("prov", "dpa_proving", "cod_prov", "codigo_provincia", "provincia")
-  col_prov <- intersect(candidatas_prov, names(df))[1]
-  
-  if (is.na(col_prov)) {
-    stop(paste("No se encontró columna de provincia en el año", anio_num))
-  }
-  
-  prov_vec <- str_pad(as.character(as.numeric(zap_labels(df[[col_prov]]))), width = 2, pad = "0")
-  sexo_vec <- as.numeric(zap_labels(df$p02))
-  peso_vec <- as.numeric(zap_labels(df$fexp))
-  
-  if ("informal" %in% names(df)) {
-    inf_raw <- as.numeric(zap_labels(df$informal))
-    es_inf <- ifelse(is.na(inf_raw), NA_real_, as.numeric(inf_raw == 1))
-  } else if ("cod_inf" %in% names(df)) {
-    inf_raw <- as.numeric(zap_labels(df$cod_inf))
-    es_inf <- ifelse(is.na(inf_raw), NA_real_, as.numeric(inf_raw == 1))
-  } else if ("secemp" %in% names(df)) {
-    sec_raw <- as.numeric(zap_labels(df$secemp))
-    es_inf <- ifelse(is.na(sec_raw), NA_real_, as.numeric(sec_raw == 2))
-  } else {
-    stop(paste("No se encontró variable de informalidad ni secemp en el año", anio_num))
-  }
-  
-  tibble(
-    anio = anio_num,
-    prov = prov_vec,
-    sexo = sexo_vec,
-    es_inf = es_inf,
-    peso = peso_vec
-  ) %>%
-    filter(!is.na(prov), !is.na(peso), !is.na(es_inf)) %>%
-    group_by(anio, prov) %>%
-    summarise(
-      ocupados_inf_exp = sum(peso, na.rm = TRUE),
-      tasa_inf_total = sum(peso * es_inf, na.rm = TRUE) / sum(peso, na.rm = TRUE),
-      tasa_inf_hombres = sum(peso * es_inf * (sexo == 1), na.rm = TRUE) /
-        sum(peso * (sexo == 1), na.rm = TRUE),
-      tasa_inf_mujeres = sum(peso * es_inf * (sexo == 2), na.rm = TRUE) /
-        sum(peso * (sexo == 2), na.rm = TRUE),
-      .groups = "drop"
-    ) %>%
-    mutate(
-      brecha_inf_genero = tasa_inf_mujeres - tasa_inf_hombres
-    )
+archivos_existentes <- archivos_sobrantes[file.exists(archivos_sobrantes)]
+if (length(archivos_existentes) > 0) {
+  file.remove(archivos_existentes)
 }
 
-##
-##
+objetos_conservar <- c(
+  "BASE_DE_MUERTES",
+  "Enemdu_2021", "Enemdu_2022", "Enemdu_2023", "Enemdu_2024", "Enemdu_2025",
+  "colapsar_enemdu_prov"
+)
+rm(list = setdiff(ls(), objetos_conservar))
+gc()
 
-enemdu_panel <- bind_rows(
-  procesar_enemdu(Enemdu_2016, 2016),
-  procesar_enemdu(Enemdu_2017, 2017),
-  procesar_enemdu(Enemdu_2018, 2018),
-  procesar_enemdu(Enemdu_2019, 2019),
-  procesar_enemdu(Enemdu_2020, 2020),
-  procesar_enemdu(Enemdu_2021, 2021),
-  procesar_enemdu(Enemdu_2022, 2022),
-  procesar_enemdu(Enemdu_2023, 2023),
-  procesar_enemdu(Enemdu_2024, 2024),
-  procesar_enemdu(Enemdu_2025, 2025)
+
+# ==============================================================================
+# 2. CONSTRUCCIÓN DEL PANEL BALANCEADO PROVINCIAL-ANUAL (2021-2025)
+# ==============================================================================
+library(dplyr)
+library(purrr)
+library(lubridate)
+library(tidyr)
+
+enemdus_21_25 <- list(
+  "2021" = Enemdu_2021,
+  "2022" = Enemdu_2022,
+  "2023" = Enemdu_2023,
+  "2024" = Enemdu_2024,
+  "2025" = Enemdu_2025
 )
 
-# Revisar cuántos registros por año se generaron y si hay NA en brecha
-table(enemdu_panel$anio)
-summary(enemdu_panel$brecha_inf_genero)
+# Verificar que cada año tenga 12 meses completos
+for (yr in names(enemdus_21_25)) {
+  meses <- sort(unique(substr(as.character(enemdus_21_25[[yr]]$periodo), 5, 6)))
+  cat("Año", yr, "- meses (", length(meses), "):", paste(meses, collapse = ", "), "\n")
+}
 
-#
-#
-
-enemdu_panel <- bind_rows(
-  procesar_enemdu(Enemdu_2016, 2016),
-  procesar_enemdu(Enemdu_2017, 2017),
-  procesar_enemdu(Enemdu_2018, 2018),
-  procesar_enemdu(Enemdu_2019, 2019),
-  procesar_enemdu(Enemdu_2020, 2020),
-  procesar_enemdu(Enemdu_2021, 2021),
-  procesar_enemdu(Enemdu_2022, 2022),
-  procesar_enemdu(Enemdu_2023, 2023),
-  procesar_enemdu(Enemdu_2024, 2024),
-  procesar_enemdu(Enemdu_2025, 2025)
+# Colapsar bases ENEMDU a nivel de provincia y año
+panel_enemdu_21_25 <- imap_dfr(
+  enemdus_21_25,
+  ~ colapsar_enemdu_prov(.x, as.integer(.y), solo_dic = FALSE)
 )
 
-enemdu_panel %>%
-  group_by(anio) %>%
+# Colapsar base de muertes a nivel de provincia y año (2021-2025)
+panel_muertes_21_25 <- BASE_DE_MUERTES %>%
+  mutate(
+    anio = as.integer(year(as.Date(fecha_infraccion))),
+    cod_prov = sprintf("%02d", as.integer(as.character(codigo_provincia))),
+    tipo_clean = toupper(trimws(as.character(tipo_muerte))),
+    sexo_clean = toupper(trimws(as.character(sexo)))
+  ) %>%
+  filter(
+    anio >= 2021, anio <= 2025,
+    tipo_clean %in% c("ASESINATO", "FEMICIDIO", "HOMICIDIO", "SICARIATO"),
+    !is.na(cod_prov)
+  ) %>%
+  group_by(cod_prov, anio) %>%
   summarise(
-    n_prov = n_distinct(prov),
-    na_brecha = sum(is.na(brecha_inf_genero)),
-    min_inf = round(min(tasa_inf_total, na.rm = TRUE), 3),
-    max_inf = round(max(tasa_inf_total, na.rm = TRUE), 3),
-    suma_fexp_total = sum(suma_fexp_muestra, na.rm = TRUE)
+    total_homicidios = n(),
+    asesinatos = sum(tipo_clean == "ASESINATO", na.rm = TRUE),
+    femicidios = sum(tipo_clean == "FEMICIDIO", na.rm = TRUE),
+    homicidios_tipo = sum(tipo_clean == "HOMICIDIO", na.rm = TRUE),
+    sicariatos = sum(tipo_clean == "SICARIATO", na.rm = TRUE),
+    homicidios_mujeres = sum(sexo_clean == "MUJER", na.rm = TRUE),
+    homicidios_hombres = sum(sexo_clean == "HOMBRE", na.rm = TRUE),
+    .groups = "drop"
   )
+
+# Unir ENEMDU y muertes en un panel balanceado (24 provincias x 5 años = 120 filas)
+panel_21_25 <- panel_enemdu_21_25 %>%
+  left_join(panel_muertes_21_25, by = c("cod_prov", "anio")) %>%
+  mutate(
+    across(
+      c(total_homicidios, asesinatos, femicidios, homicidios_tipo, sicariatos,
+        homicidios_mujeres, homicidios_hombres),
+      ~ replace_na(.x, 0L)
+    )
+  ) %>%
+  arrange(cod_prov, anio)
+
+
+# ==============================================================================
+# 3. VERIFICACIÓN Y GUARDADO DEL PANEL FINAL
+# ==============================================================================
+dir.create("datos/Datos_procesados", recursive = TRUE, showWarnings = FALSE)
+saveRDS(panel_21_25, "datos/Datos_procesados/panel_prov_anio_2021_2025.rds")
+
+cat("\nDimensiones del panel 2021-2025:", dim(panel_21_25), "\n")
+print(table(panel_21_25$anio))
+print(colSums(sapply(panel_21_25, function(x) is.na(x) | is.nan(x) | is.infinite(x))))
+print(list.files("datos", recursive = TRUE, full.names = TRUE))
