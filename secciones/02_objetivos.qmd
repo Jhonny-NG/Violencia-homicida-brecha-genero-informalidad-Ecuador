@@ -2,7 +2,7 @@
 
 ## Objetivo general
 
-Analizar la asociación entre la violencia homicida de las provincias y la brecha de informalidad laboral entre mujeres y hombres ocupados en Ecuador, mediante un modelo de datos de panel con efectos fijos, con microdatos de la ENEMDU y registros de homicidios del Ministerio del Interior del periodo con datos comparables desde 2014, para aportar evidencia que oriente políticas de seguridad y de empleo con enfoque de género.
+Analizar la asociación entre la violencia homicida de las provincias y la brecha de informalidad laboral entre mujeres y hombres ocupados en Ecuador, mediante un modelo de datos de panel con efectos fijos, con microdatos de la ENEMDU y registros de homicidios del Ministerio del Interior del periodo con datos comparables desde 2021, para aportar evidencia que oriente políticas de seguridad y de empleo con enfoque de género.
 
 ## Objetivos específicos
 
